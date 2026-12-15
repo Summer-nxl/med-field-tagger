@@ -1,0 +1,28 @@
+/* 网页版补充样式：顶部说明条 + 藏掉在线版用不到的入口 */
+#wkWebBar {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 16px;
+  background: #eef3ff;
+  border-bottom: 1px solid #dbe4ff;
+  font-size: 12px; color: #3d4a66;
+  z-index: 19;
+}
+#wkWebBar .wkb-tag {
+  flex: 0 0 auto;
+  font-size: 11px; font-weight: 700;
+  color: #2f4bd5; background: #dfe7ff;
+  border-radius: 99px; padding: 1px 8px;
+}
+#wkWebBar .wkb-txt { flex: 1 1 auto; min-width: 0; }
+#wkWebBar .wkb-link { flex: 0 0 auto; color: #2f4bd5; text-decoration: none; white-space: nowrap; }
+#wkWebBar .wkb-link:hover { text-decoration: underline; }
+#wkWebBar .wkb-x {
+  flex: 0 0 auto;
+  border: 0; background: transparent; color: #6b7899;
+  font-size: 12px; line-height: 1; padding: 4px; cursor: pointer;
+}
+#wkWebBar .wkb-x:hover { color: #2f4bd5; }
+
+/* 在线版没有模型预标（key 只在本地版）；不留一个点了只报错的按钮 */
+#btnPrelabel { display: none !important; }

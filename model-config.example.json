@@ -1,0 +1,8 @@
+{
+  "baseUrl": "https://api.example.com/v1",
+  "apiKey": "把你的 key 填在这里（这个文件不要提交到仓库）",
+  "model": "gpt-4o-mini",
+  "timeoutMs": 90000,
+  "maxTokens": 1000,
+  "extraPrompt": ""
+}

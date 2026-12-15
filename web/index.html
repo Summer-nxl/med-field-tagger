@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目录标注工具 · 网页版</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="wk-web.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand"><span class="logo">📁</span>目录标注工具</div>
+  <div class="dirbar">
+    <input id="dirInput" type="text" placeholder="输入本地目录路径，例如 D:\报告\2024\住院" autocomplete="off" spellcheck="false">
+    <button id="btnOpen" class="btn primary">打开</button>
+    <button id="btnPick" class="btn">选择目录…</button>
+  </div>
+  <div id="status" class="status">未打开目录</div>
+  <div id="topStats" class="top-stats" title="组 = 末级文件夹数；报告 = 多页关联算一份、其余各算一份" aria-live="polite">
+    <span>共 <b id="statGroups">—</b> 组</span>
+    <span class="stat-sep">·</span>
+    <span><b id="statReports">—</b> 份报告</span>
+  </div>
+</header>
+
+<main id="main">
+  <aside id="treePane" class="pane">
+    <div class="pane-head">
+      <span>目录结构</span>
+      <div class="pane-actions">
+        <button id="btnUnmarked" class="mini" title="只显示未标注的文件" aria-pressed="false">未标</button>
+        <button id="btnRefresh" class="mini" title="刷新目录树">⟳ 刷新</button>
+      </div>
+    </div>
+    <div id="tree" class="tree">
+      <div class="empty">还没打开目录<br><small>顶部输入路径，或点“选择目录”</small></div>
+    </div>
+  </aside>
+
+  <section id="viewPane" class="pane">
+    <div class="pane-head">
+      <span id="viewTitle">查看区</span>
+      <div id="viewActions" class="actions"></div>
+    </div>
+    <div id="viewer" class="viewer">
+      <div class="empty">点击左侧文件夹或文件查看内容</div>
+    </div>
+  </section>
+
+  <aside id="annPane" class="pane">
+    <div class="pane-head">
+      <span>标注区</span>
+      <span id="annSub" class="sub"></span>
+    </div>
+    <div id="annBody" class="ann-body">
+      <div class="empty">选择文件后可填写标注<br><small>标注保存在所在文件夹的同名 .json 中</small></div>
+    </div>
+  </aside>
+</main>
+
+<div id="modalMask" class="mask hidden">
+  <div class="modal">
+    <div class="modal-head"><span>选择目录</span><button id="modalClose" class="mini">✕ 关闭</button></div>
+    <div class="modal-tools">
+      <button id="modalUp" class="btn">↑ 上一级</button>
+      <input id="modalPath" class="modal-path" spellcheck="false" placeholder="输入路径后回车跳转">
+      <button id="modalGo" class="btn">跳转</button>
+    </div>
+    <div id="modalDrives" class="drives"></div>
+    <div id="modalList" class="modal-list"></div>
+    <div class="modal-foot">
+      <code id="modalCurrent"></code>
+      <button id="modalOk" class="btn primary">选择此目录</button>
+    </div>
+  </div>
+</div>
+
+<div id="linkMask" class="mask hidden">
+  <div class="modal linkmodal">
+    <div class="modal-head"><span id="lkTitle">关联到同一份报告的主图</span><button id="lkClose" class="mini">✕ 关闭</button></div>
+    <div id="lkNote" class="link-note"></div>
+    <div id="lkList" class="modal-list"></div>
+    <div class="modal-foot">
+      <code id="lkFoot"></code>
+      <button id="lkUnlink" class="btn">解除关联</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/pdf.min.js"></script>
+<!-- 网页版：浏览器文件系统适配 + 界面桥接（本地版没有这两个文件） -->
+<script src="wk-fs.js"></script>
+<script>
+/* 网页版每次都要重新选文件夹（浏览器句柄不会跨刷新保留），清掉'上次目录'避免它自动去开一个打不开的路径 */
+try{
+  (function(){
+    var _si = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v){ if(k === 'lastDir') return; return _si.call(this, k, v); };
+    localStorage.removeItem('lastDir');
+  })();
+}catch(e){}
+</script>
+<script src="app.js"></script>
+<script src="wk-boot.js"></script>
+</body>
+</html>

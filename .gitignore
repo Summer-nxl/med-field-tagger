@@ -1,0 +1,13 @@
+# 模型配置里是私密 key，绝不进仓库（复制 model-config.example.json 自己填）
+model-config.json
+
+# ⛔ 任何标注数据 / 示例报告一律不进仓库（含隐私），仓库里只放代码
+.testdata/
+报告*/
+data/
+
+# 本地运行产生的备份 / 临时文件
+.backup/
+tools/tmp/
+*.log
+node_modules/
