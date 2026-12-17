@@ -33,11 +33,28 @@ function makeFixture(dst) {
   fs.writeFileSync(path.join(A, '胸部CT报告.pdf'), Buffer.from('%PDF-1.4\n% dummy pdf for parity test\n%%EOF\n'));
   fs.writeFileSync(path.join(A, '血常规报告.pdf'), Buffer.from('%PDF-1.4\n% dummy pdf for parity test\n%%EOF\n'));
   fs.writeFileSync(path.join(B, '病理报告.pdf'), Buffer.from('%PDF-1.4\n% dummy pdf for parity test\n%%EOF\n'));
+  fs.writeFileSync(path.join(B, '药盒1.png'), Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(512, 9)]));
+  fs.writeFileSync(path.join(B, '药盒2.pdf'), Buffer.from('%PDF-1.4\n% dummy pdf for parity test\n%%EOF\n'));
   fs.writeFileSync(path.join(A, '张伟.json'), JSON.stringify({
     folder: '张伟',
     group: { '日期': '', '医院': '', '科室': '', '类型': '' },
     groupSource: 'auto',
     reports: [],
+  }, null, 2));
+  /* 药盒标注（一份多图、一份单图；李娜那份带同名不同品牌的药，用来验证跨组去重计数） */
+  fs.writeFileSync(path.join(A, '张伟.med.json'), JSON.stringify({
+    folder: '张伟',
+    medicines: [
+      { '文件名称': ['片子1.png', '胸部CT报告.pdf'], '药名': '阿莫西林胶囊', '品牌': '联邦', '截止有效期': '2026-08', '数量': 2, '规格': '0.25g/粒', '包装规格': '24粒/盒', '批准文号': '国药准字H20033212', '生产企业': '联邦制药有限公司', '专用标识': 'OTC' },
+      { '文件名称': ['血常规报告.pdf'], '药名': '布洛芬缓释胶囊', '品牌': '芬必得', '截止有效期': '2025-12', '数量': 1, '规格': '0.3g/粒', '包装规格': '20粒/盒', '批准文号': '国药准字H10900089', '生产企业': '中美天津史克制药有限公司', '专用标识': 'OTC' },
+    ],
+  }, null, 2));
+  fs.writeFileSync(path.join(B, '李娜.med.json'), JSON.stringify({
+    folder: '李娜',
+    medicines: [
+      { '文件名称': ['病理报告.pdf'], '药名': '阿莫西林胶囊', '品牌': '联邦', '截止有效期': '', '数量': 1, '规格': '', '包装规格': '', '批准文号': '', '生产企业': '', '专用标识': '' },
+      { '文件名称': ['药盒1.png'], '药名': '阿莫西林胶囊', '品牌': '华北', '截止有效期': '', '数量': 1, '规格': '', '包装规格': '', '批准文号': '', '生产企业': '', '专用标识': '' },
+    ],
   }, null, 2));
 }
 
@@ -54,7 +71,14 @@ function mkFileHandle(diskPath) {
     async createWritable() {
       const chunks = [];
       return {
-        async write(chunk) { chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk)); },
+        async write(chunk) {
+          if (typeof chunk === 'string') chunks.push(Buffer.from(chunk, 'utf8'));
+          else if (Buffer.isBuffer(chunk)) chunks.push(chunk);
+          else if (chunk instanceof ArrayBuffer) chunks.push(Buffer.from(chunk));
+          else if (ArrayBuffer.isView(chunk)) chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+          else if (typeof Blob !== 'undefined' && chunk instanceof Blob) chunks.push(Buffer.from(await chunk.arrayBuffer()));
+          else chunks.push(Buffer.from(String(chunk)));
+        },
         async close() { fs.writeFileSync(diskPath, Buffer.concat(chunks)); },
       };
     },
@@ -86,6 +110,11 @@ function mkDirHandle(diskPath) {
         else { const e = new Error('NotFoundError: ' + name); e.name = 'NotFoundError'; throw e; }
       }
       return mkFileHandle(full);
+    },
+    async removeEntry(name) {
+      const full = path.join(diskPath, name);
+      if (!fs.existsSync(full)) { const e = new Error('NotFoundError: ' + name); e.name = 'NotFoundError'; throw e; }
+      fs.rmSync(full, { recursive: true, force: true });
     },
   };
 }
@@ -219,10 +248,26 @@ async function main() {
   /* 6) 组标注状态 / 统计 */
   const gs = await json(web.fetchApi('/api/groupstatus', { method: 'POST', body: JSON.stringify({ dirs: leaves }) }));
   assert(gs.status.length === 2 && typeof gs.status[0].done === 'boolean', 'groupstatus 返回结构不对');
+  /* 药盒状态：拿本地版函数在同一份磁盘数据上算出期望值，逐项核对 */
+  for (const d of leaves) {
+    const diskLeaf = path.join(WEB_ROOT, d.slice(root.length + 1));
+    const st = gs.status.find(function (x) { return x.path === d; });
+    const info = CORE.readAnnotation(diskLeaf);
+    const med = CORE.readMedAnnotation(diskLeaf);
+    const done = !!info.exists && CORE.GROUP_FIELDS.every(function (k) { return String((info.group || {})[k] == null ? '' : info.group[k]).trim() !== ''; });
+    assert(st.done === done && st.count === Object.keys(info.records || {}).length, 'groupstatus 报告字段不一致：' + d);
+    assert(st.medCount === med.medicines.length && st.medDone === (med.medicines.length > 0), 'groupstatus 药盒字段不一致：' + d);
+  }
   const stWeb = await json(web.fetchApi('/api/stats?dir=' + enc(root)));
-  /* 人工核算：2 个末级文件夹；张伟 3 份（notes.txt 已删）、李娜 1 份；解除关联后没有多页报告 */
+  const stRef = CORE.computeDirStats(WEB_ROOT);
+  assert(same(stWeb.stats, JSON.parse(JSON.stringify(stRef))), '统计与本地版不一致\nweb=' + JSON.stringify(stWeb.stats) + '\nsvr=' + JSON.stringify(stRef));
+  /* 人工核算：2 个末级文件夹；报告栏 = 张伟标过 3 份（解除关联后子图仍保留独立记录）；4 条药跨组去重后 3 种 */
   assert(stWeb.stats.groups === 2, '组数不对：' + JSON.stringify(stWeb.stats));
-  assert(stWeb.stats.files === 4 && stWeb.stats.reports === 4, '文件/报告份数不对：' + JSON.stringify(stWeb.stats));
+  assert(stWeb.stats.files === 6 && stWeb.stats.reports === 6, '文件/报告总数不对：' + JSON.stringify(stWeb.stats));
+  assert(stWeb.stats.repGroups === 1 && stWeb.stats.repFiles === 3 && stWeb.stats.repReports === 3, '报告栏统计不对：' + JSON.stringify(stWeb.stats));
+  assert(stWeb.stats.medGroups === 2 && stWeb.stats.medRaw === 4, '药盒组数/原始条数不对：' + JSON.stringify(stWeb.stats));
+  assert(stWeb.stats.medicines === 3 && stWeb.stats.medDup === 1, '种药跨组去重不对：' + JSON.stringify(stWeb.stats));
+  assert(stWeb.stats.medFiles === 5, '药盒涉及图片数不对：' + JSON.stringify(stWeb.stats));
 
   /* 7) /file 的分段读取 */
   const fileRes = await web.fetchApi('/file?path=' + enc(root + '/内科/张伟/胸部CT报告.pdf'), { headers: { Range: 'bytes=0-9' } });
@@ -238,7 +283,83 @@ async function main() {
   const expectedKeys = ['folder', 'fileName', 'jsonPath', 'exists', 'groupSource', 'group', 'derived', 'records', 'pages'];
   expectedKeys.forEach(function (k) { assert(k in empty, '空壳结构缺少 ' + k); });
 
-  console.log('✔ 全部通过：网页版与本地版一致（列目录 / 读标注 / 写标注 / 关联 / 裁掉已删文件 / 统计 / Range）');
+  /* ============ 药盒侧 ============ */
+  const webZhang = root + '/内科/张伟';
+  const diskZhang = path.join(WEB_ROOT, '内科', '张伟');
+  const diskSvrZhang = path.join(SVR_ROOT, '内科', '张伟');
+
+  /* 9) 读药盒标注：和本地版在同一份磁盘数据上比对（含字段来源的合并口径） */
+  const medWebRead = await json(web.fetchApi('/api/med/annotation?dir=' + enc(webZhang)));
+  const medSvrRead = CORE.readMedAnnotation(diskZhang);
+  ['folder', 'fileName', 'exists'].forEach(function (k) { assert(same(medWebRead[k], medSvrRead[k]), '药盒读字段 ' + k + ' 不一致'); });
+  assert(same(medWebRead.medicines, JSON.parse(JSON.stringify(medSvrRead.medicines))), '药盒读 medicines 不一致');
+  const medSvrRead2 = CORE.readMedAnnotation(diskSvrZhang);
+  assert(same(medSvrRead2.medicines, medSvrRead.medicines), '两份初始药盒 json 应完全一致');
+
+  /* 10) 写药盒标注：数量字符串→数字、同名不同图不合并、同名同图合并、缺失图丢弃 —— 两边各写一份比对 */
+  const medInput = [
+    /* 多图、字段齐全 */
+    { '文件名称': ['片子1.png', '胸部CT报告.pdf'], '药名': '阿莫西林胶囊', '品牌': '联邦', '截止有效期': '2027-01', '数量': '3', '规格': '0.25g/粒', '包装规格': '24粒/盒', '批准文号': '国药准字H20033212', '生产企业': '联邦制药有限公司', '专用标识': 'OTC' },
+    /* 同名 + 图片有交集 → 应合并进上一条（空字段互补、图取并集） */
+    { '文件名称': ['血常规报告.pdf', '胸部CT报告.pdf'], '药名': '阿莫西林胶囊', '品牌': '', '截止有效期': '', '数量': 1, '规格': '', '包装规格': '', '批准文号': '', '生产企业': '', '专用标识': '' },
+    /* 同名但图片不重叠 → 独立一条 */
+    { '文件名称': ['blood-orphan.png'], '药名': '阿莫西林胶囊', '品牌': '华北', '截止有效期': '', '数量': 2, '规格': '', '包装规格': '', '批准文号': '', '生产企业': '', '专用标识': '' },
+    /* 磁盘上不存在 → 整条丢弃 */
+    { '文件名称': ['已删除.png'], '药名': '测试缺失药', '品牌': '', '截止有效期': '', '数量': 1, '规格': '', '包装规格': '', '批准文号': '', '生产企业': '', '专用标识': '' },
+  ];
+  /* 先给两份数据各补一张图 blood-orphan.png，保证「同名不同图」那条能活下来 */
+  [path.join(WEB_ROOT, '内科', '张伟'), path.join(SVR_ROOT, '内科', '张伟')].forEach(function (d) {
+    fs.writeFileSync(path.join(d, 'blood-orphan.png'), Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(64, 3)]));
+  });
+  const medSaveWeb = await json(web.fetchApi('/api/med/annotation', { method: 'POST', body: JSON.stringify({ dir: webZhang, medicines: JSON.parse(JSON.stringify(medInput)) }) }));
+  const medSaveSvr = CORE.writeMedAnnotation(diskSvrZhang, JSON.parse(JSON.stringify(medInput)));
+  assert(same(JSON.parse(fs.readFileSync(path.join(diskZhang, '张伟.med.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(diskSvrZhang, '张伟.med.json'), 'utf8'))), '写出的药盒 json 与本地版不一致');
+  assert(same(medSaveWeb.medicines, JSON.parse(JSON.stringify(medSaveSvr.medicines))), '写药盒返回的 medicines 与本地版不一致');
+  assert(medSaveWeb.dropped === medSaveSvr.dropped && medSaveWeb.merged === medSaveSvr.merged, 'dropped/merged 计数不一致');
+  const saved = JSON.parse(fs.readFileSync(path.join(diskZhang, '张伟.med.json'), 'utf8'));
+  assert(saved.medicines.length === 2, '应剩 2 条（同名同图并成一条 + 缺失图那条丢弃）：' + JSON.stringify(saved.medicines.map(function (m) { return m['药名']; })));
+  assert(saved.medicines[0]['数量'] === 3, '数量应存成数字 3');
+  assert(same(saved.medicines[0]['文件名称'], ['片子1.png', '胸部CT报告.pdf', '血常规报告.pdf']), '同名同图合并后图应取并集：' + JSON.stringify(saved.medicines[0]['文件名称']));
+  assert(saved.medicines.every(function (m) { return !('字段来源' in m); }), '落盘 json 里不该有「字段来源」');
+  /* '血常规报告.pdf' 本来没标过药，现在挂进阿莫西林那一条 → 各图「有没有药标」跟着变 */
+  const namesZhang = await json(web.fetchApi('/api/med/names?dir=' + enc(webZhang)));
+  const medRef = CORE.readMedAnnotation(diskZhang);
+  const expectNames = [];
+  medRef.medicines.forEach(function (m) { (Array.isArray(m['文件名称']) ? m['文件名称'] : []).forEach(function (n) { if (expectNames.indexOf(n) < 0) expectNames.push(n); }); });
+  assert(same(namesZhang.names.slice().sort(), expectNames.slice().sort()), 'med/names 与本地版口径不一致');
+
+  /* 11) 按药名改名：文件名 = 药名1+药名2，撞名自动 (2)，并同步两份 json 里的引用 */
+  fs.copyFileSync(path.join(diskZhang, '张伟.json'), path.join(diskSvrZhang, '张伟.json'));   // 对齐报告侧基线（第 5 步只动了 web 侧）
+  const renameWeb = await json(web.fetchApi('/api/med/rename', { method: 'POST', body: JSON.stringify({ dir: webZhang, from: '血常规报告.pdf', names: ['阿莫西林胶囊', '布洛芬缓释胶囊'] }) }));
+  const renameSvr = CORE.renameImageByNames(diskSvrZhang, '血常规报告.pdf', ['阿莫西林胶囊', '布洛芬缓释胶囊']);
+  assert(renameWeb.ok === renameSvr.ok && renameWeb.to === renameSvr.to && renameWeb.changed === renameSvr.changed, '改名结果不一致：web=' + JSON.stringify(renameWeb) + ' svr=' + JSON.stringify(renameSvr));
+  assert(renameWeb.to === '阿莫西林胶囊+布洛芬缓释胶囊.pdf', '改名拼法不对：' + renameWeb.to);
+  assert(fs.existsSync(path.join(diskZhang, renameWeb.to)) && !fs.existsSync(path.join(diskZhang, '血常规报告.pdf')), '改名后磁盘状态不对');
+  assert(same(JSON.parse(fs.readFileSync(path.join(diskZhang, '张伟.med.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(diskSvrZhang, '张伟.med.json'), 'utf8'))), '改名后药盒 json 引用没同步一致');
+  assert(fs.existsSync(path.join(diskZhang, '张伟.med.json')) && JSON.stringify(fs.readFileSync(path.join(diskZhang, '张伟.med.json'), 'utf8')).indexOf('血常规报告.pdf') < 0, '药盒 json 里还留着旧文件名');
+
+  /* 12) 撞名序号（李娜文件夹里两份 pdf）：先改成「阿莫西林胶囊.pdf」，第二份自动加「 (2)」 */
+  const webLi = root + '/内科/李娜';
+  const diskLi = path.join(WEB_ROOT, '内科', '李娜');
+  const diskSvrLi = path.join(SVR_ROOT, '内科', '李娜');
+  const li1Web = await json(web.fetchApi('/api/med/rename', { method: 'POST', body: JSON.stringify({ dir: webLi, from: '病理报告.pdf', names: ['阿莫西林胶囊'] }) }));
+  const li1Svr = CORE.renameImageByNames(diskSvrLi, '病理报告.pdf', ['阿莫西林胶囊']);
+  assert(li1Web.to === '阿莫西林胶囊.pdf' && li1Web.to === li1Svr.to, '第一份改名不对：web=' + li1Web.to + ' svr=' + li1Svr.to);
+  const li2Web = await json(web.fetchApi('/api/med/rename', { method: 'POST', body: JSON.stringify({ dir: webLi, from: '药盒2.pdf', names: ['阿莫西林胶囊'] }) }));
+  const li2Svr = CORE.renameImageByNames(diskSvrLi, '药盒2.pdf', ['阿莫西林胶囊']);
+  assert(li2Web.to === '阿莫西林胶囊 (2).pdf', '撞名序号不对：' + li2Web.to);
+  assert(li2Web.to === li2Svr.to && li2Web.changed === li2Svr.changed, '撞名结果与本地版不一致');
+  assert(same(JSON.parse(fs.readFileSync(path.join(diskLi, '李娜.med.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(diskSvrLi, '李娜.med.json'), 'utf8'))), '改名后李娜药盒 json 引用不一致');
+  /* 已经是「(2)」这张再存一次盘，序号不能一路往上爬 */
+  const againWeb = await json(web.fetchApi('/api/med/rename', { method: 'POST', body: JSON.stringify({ dir: webLi, from: '阿莫西林胶囊 (2).pdf', names: ['阿莫西林胶囊'] }) }));
+  const againSvr = CORE.renameImageByNames(diskSvrLi, '阿莫西林胶囊 (2).pdf', ['阿莫西林胶囊']);
+  assert(againWeb.changed === false && againSvr.changed === false && againWeb.to === '阿莫西林胶囊 (2).pdf', '重复改名把序号改坏了：' + JSON.stringify(againWeb));
+
+  /* 13) 不存在的目录：和本地版一样直接报错，而不是给空壳 */
+  const medBad = await web.fetchApi('/api/med/annotation?dir=' + enc(root + '/outside'));
+  assert(medBad.status === 400, '不存在的目录应返回 400，实际 ' + medBad.status);
+
+  console.log('✔ 全部通过：网页版与本地版一致（列目录 / 读标注 / 写标注 / 关联 / 裁掉已删文件 / 组状态 / 统计 / 药盒读写改名 / Range）');
   rmrf(WORK);
 }
 

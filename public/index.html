@@ -15,10 +15,10 @@
     <button id="btnPick" class="btn">选择目录…</button>
   </div>
   <div id="status" class="status">未打开目录</div>
-  <div id="topStats" class="top-stats" title="组 = 末级文件夹数；报告 = 多页关联算一份、其余各算一份" aria-live="polite">
+  <div id="topStats" class="top-stats" title="只算当前 tab 下标注过的：报告 = 标过的组数 · 标过的份数（多页关联算一份）；药盒 = 标过的组数 · 按「药名+品牌」跨组去重后的药品种数" aria-live="polite">
     <span>共 <b id="statGroups">—</b> 组</span>
     <span class="stat-sep">·</span>
-    <span><b id="statReports">—</b> 份报告</span>
+    <span><b id="statReports">—</b> <span id="statUnit">份报告</span><span id="statDup" class="stat-dup hidden"></span></span>
   </div>
 </header>
 
@@ -36,6 +36,8 @@
     </div>
   </aside>
 
+  <div id="treeSplit" class="vsplit" title="按住左右拖动 = 调目录栏宽度 · 双击 = 回到默认" role="separator" aria-orientation="vertical"></div>
+
   <section id="viewPane" class="pane">
     <div class="pane-head">
       <span id="viewTitle">查看区</span>
@@ -50,6 +52,10 @@
     <div class="pane-head">
       <span>标注区</span>
       <span id="annSub" class="sub"></span>
+    </div>
+    <div class="ann-tabs" id="annTabs" role="tablist">
+      <button class="ann-tab" data-tab="report" role="tab" aria-selected="true">📄 报告</button>
+      <button class="ann-tab" data-tab="med" role="tab" aria-selected="false">💊 药盒</button>
     </div>
     <div id="annBody" class="ann-body">
       <div class="empty">选择文件后可填写标注<br><small>标注保存在所在文件夹的同名 .json 中</small></div>
@@ -82,6 +88,41 @@
     <div class="modal-foot">
       <code id="lkFoot"></code>
       <button id="lkUnlink" class="btn">解除关联</button>
+    </div>
+  </div>
+</div>
+
+<div id="medMask" class="mask hidden">
+  <div class="modal linkmodal">
+    <div class="modal-head"><span id="mdTitle">关联药品</span><button id="mdClose" class="mini">✕ 关闭</button></div>
+    <div id="mdImgBar" class="md-imgbar"></div>
+    <div id="mdNote" class="link-note"></div>
+    <div id="mdList" class="modal-list"></div>
+    <div class="modal-foot">
+      <code id="mdFoot"></code>
+      <span class="md-actions">
+        <button id="mdAbandon" class="btn hidden" title="不再提示「可关联」，直接关掉弹窗">放弃关联</button>
+        <button id="mdOk" class="btn primary">确定</button>
+      </span>
+    </div>
+  </div>
+</div>
+
+<div id="rpMask" class="mask hidden">
+  <div class="modal linkmodal rpmodal">
+    <div class="modal-head"><span id="rpTitle">重新预标</span><button id="rpClose" class="mini">✕ 关闭</button></div>
+    <div id="rpNote" class="link-note"></div>
+    <div class="rp-pick">
+      <input id="rpFile" type="file" accept="image/*">
+      <span class="rp-tip">或直接 Ctrl+V 粘贴图片</span>
+      <span id="rpFileName" class="rp-fname"></span>
+    </div>
+    <div id="rpPrev" class="rp-prev"></div>
+    <div class="modal-foot">
+      <code id="rpFoot"></code>
+      <span class="md-actions">
+        <button id="rpRun" class="btn primary" disabled>开始预标</button>
+      </span>
     </div>
   </div>
 </div>

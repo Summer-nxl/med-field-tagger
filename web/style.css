@@ -48,6 +48,7 @@ input { font-family: inherit; }
 }
 .top-stats b { color: var(--text); font-size: 14px; font-weight: 700; margin: 0 1px; }
 .top-stats .stat-sep { color: #c3c8d1; }
+.top-stats .stat-dup { color: var(--text-3); font-size: 11px; margin-left: 1px; }
 .top-stats.pending b { color: #b3b8c2; }
 .btn {
   height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line);
@@ -75,9 +76,30 @@ input { font-family: inherit; }
 /* ========== 三栏 ========== */
 #main { flex: 1; display: flex; min-height: 0; gap: 1px; background: var(--line); }
 .pane { display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
-#treePane { flex: 0 0 300px; min-width: 220px; }
+#treePane { flex: 0 0 300px; min-width: 200px; }
 #viewPane { flex: 1; min-width: 320px; }
 #annPane { flex: 0 0 344px; min-width: 280px; }
+/* 目录栏右边那条「缝」：按住左右拖 = 调目录栏宽度（双击复位）
+ * 平时只是 1px 的分隔线，鼠标移到上面才露出抓手，不占地方也不花眼 */
+.vsplit {
+  flex: 0 0 6px; position: relative; cursor: col-resize; z-index: 2;
+  -ms-user-select: none; user-select: none; background: var(--panel);
+}
+/* 平时就是原来那条 1px 分隔线（缝本身透明），鼠标移上去才亮起抓手，不花眼也不多一条线 */
+.vsplit::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; margin-left: -0.5px;
+  background: transparent; transition: background .15s, box-shadow .15s;
+}
+.vsplit::after {
+  content: '⋮'; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 7px; height: 26px; line-height: 26px; text-align: center; font-size: 11px;
+  color: transparent; border-radius: 4px; background: transparent; transition: opacity .15s;
+}
+.vsplit:hover::after, .vsplit.dragging::after { color: var(--accent); background: #eef3ff; }
+.vsplit:hover::before, .vsplit.dragging::before { background: var(--accent); box-shadow: 0 0 0 1px rgba(58, 91, 240, .18); }
+.vsplit:hover { background: #f7f9ff; }
+body.vsdrag { cursor: col-resize; -ms-user-select: none; user-select: none; }
+body.vsdrag * { cursor: col-resize !important; }
 .pane-head {
   flex: 0 0 auto; height: 38px; display: flex; align-items: center; justify-content: space-between;
   gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line-soft);
@@ -227,6 +249,22 @@ input { font-family: inherit; }
 .otherbox code { display: inline-block; margin: 10px 0; background: #fff; border: 1px solid var(--line); padding: 4px 10px; border-radius: 6px; font-size: 12px; word-break: break-all; }
 
 /* ========== 右侧标注 ========== */
+/* 标注类型切换：报告 / 药盒 */
+.ann-tabs {
+  flex: 0 0 auto; display: flex; gap: 4px; padding: 6px 10px;
+  border-bottom: 1px solid var(--line-soft); background: #fff;
+}
+.ann-tab {
+  flex: 1 1 0; min-width: 0; height: 26px; border-radius: 7px; border: 1px solid transparent;
+  background: #f4f5f8; color: var(--text-2); font-size: 12px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  white-space: nowrap; overflow: hidden; transition: .12s;
+}
+.ann-tab:hover { background: #eceff5; color: var(--text); }
+.ann-tab.on {
+  background: var(--accent-soft); border-color: #c3d1ff; color: var(--accent);
+}
+.ann-tab.on:hover { background: #dfe9ff; border-color: #9db6ff; }
 .ann-body { flex: 1; overflow: auto; padding: 12px; }
 .ann-group {
   border: 1px solid var(--line-soft); background: #fafbfc; border-radius: 10px;
@@ -254,9 +292,10 @@ input { font-family: inherit; }
 
 .ann-current {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  font-size: 12px; color: var(--text-2); margin: 0 0 10px; word-break: break-all;
+  font-size: 12px; color: var(--text-2); margin: 0 0 10px; word-break: break-all; flex-wrap: wrap;
 }
 .ann-current b { color: var(--text); }
+.cur-acts { display: flex; gap: 6px; flex: 0 0 auto; margin-left: auto; }
 .ann-note {
   margin-top: 4px; padding: 10px 12px; border-radius: 8px;
   background: #f7f8fb; border: 1px dashed var(--line);
@@ -413,6 +452,26 @@ input { font-family: inherit; }
 .lkitem .pgn { flex: 0 0 auto; font-size: 10px; padding: 0 5px; border-radius: 4px; background: #eef3ff; color: #3a5bf0; }
 .lkitem.dis { opacity: .5; cursor: not-allowed; }
 .lkitem.dis:hover { background: transparent; border-color: transparent; }
+.lkitem.me { background: #f7f9ff; border-color: #e2e9fb; }
+
+/* 关联药品：弹窗顶部那排图片 */
+.md-imgbar {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 9px 14px; max-height: 92px; overflow: auto;
+  border-bottom: 1px solid var(--line-soft); background: #fafbfc;
+}
+.md-imgbar:empty { display: none; }
+.md-imgbar .imgchip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 9px 3px 4px;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--text-2);
+  font-size: 11px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.md-imgbar .imgchip:hover { border-color: #c9d3ef; }
+.md-imgbar .imgchip b {
+  flex: 0 0 auto; min-width: 15px; height: 15px; line-height: 15px; text-align: center;
+  border-radius: 8px; background: #eef1f6; color: var(--text-3); font-size: 10px; font-weight: 600;
+}
+.md-imgbar .imgchip.on { border-color: #3a5bf0; background: #eef3ff; color: #3a5bf0; font-weight: 600; }
+.md-imgbar .imgchip.on b { background: #3a5bf0; color: #fff; }
 
 /* 主图上的「报告页数 / 包含图片」 */
 .field.pagesinfo {
@@ -435,3 +494,116 @@ input { font-family: inherit; }
 .pgchip.master { border-color: #c8d8ff; background: #eef3ff; color: var(--text); }
 .pgchip.on { cursor: default; }
 .pgchip.on:hover { border-color: #c8d8ff; background: #eef3ff; }
+
+/* ========== 药盒标注 ========== */
+.medcard {
+  border: 1px solid var(--line-soft); border-radius: 10px; background: #fff;
+  padding: 10px 12px 12px; margin-bottom: 10px;
+}
+.medcard:hover { border-color: #dfe3ec; }
+.medcard.blank { border-style: dashed; background: #fcfdff; }
+.medcard .medhint {
+  margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; background: #f6f8fd;
+  border: 1px solid #e4eafa; color: var(--text-3); font-size: 11px; line-height: 1.6;
+}
+.medcard .medhint b { color: var(--text-2); }
+.medcard .field.locked input {
+  background: #f4f6f9; color: var(--text-2); cursor: not-allowed; border-color: #e8ebf1;
+}
+.fvbadge {
+  display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 4px;
+  font-size: 9px; font-weight: 600; line-height: 14px; vertical-align: 1px;
+  background: #eef1f6; color: var(--text-3);
+}
+.fvbadge.inh { background: #fff4e6; color: #b26200; }
+.fvbadge.pinm { background: #eef3ff; color: #3a5bf0; }
+.fvbadge.att { margin-left: 6px; background: #f0f2f7; color: var(--text-2); }
+/* 主图上「本图没填」：这个值是别的图补的，主图不显示它的取值，点一下跳到那张图 */
+.fvbadge.fromsrc {
+  background: #f3f0ff; color: #6b46c1; cursor: pointer; font-weight: 600;
+  border-bottom: 1px dashed currentColor; margin-left: 0;
+}
+.fvbadge.fromsrc:hover { background: #e9e2ff; color: #553c9a; }
+/* 「可关联」：预标认出这种药在别的图上标过 → 面板上一条提示，点进去打钩、点「确定」才挂上去 */
+.medrecog {
+  margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+  background: #f2fbf5; border: 1px solid #cdecd9;
+  font-size: 12px; line-height: 1.7; color: #1f5f3c;
+}
+.medrecog .recogrow + .recogrow { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #cdecd9; }
+.medrecog b { color: #12653a; }
+.medrecog .recogvals { font-size: 11px; color: #2f6b4c; }
+.medrecog .recognote { font-size: 11px; color: #4a7a60; }
+.mini.linkhintbtn {
+  flex: 0 0 auto; margin-left: 6px; padding: 0 8px; vertical-align: 1px;
+  background: #e8f7ee; border-color: #b6e4c8; color: #1a7f47; font-weight: 600;
+}
+.mini.linkhintbtn:hover { background: #d6f2e2; border-color: #a9dfc0; color: #12653a; }
+/* 提示条右上角的 ✕：这条不再提示（放着不动也不碍事，所以做得轻） */
+/* 提示条右上角的 ✕：这条不再提示（放在角上、并不抢眼；右边留出位置免得压字） */
+.medrecog .recogrow { position: relative; padding-right: 24px; }
+.medrecog .recogx {
+  position: absolute; top: 1px; right: 0; margin: 0; padding: 0 6px; line-height: 18px; font-size: 11px;
+  background: #eef9f1; border-color: #d3eedd; color: #2b7a4f;
+}
+.medrecog .recogx:hover { background: #dff3e7; border-color: #b7e4c8; color: #12653a; }
+.medhead { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; }
+.medno {
+  flex: 0 0 auto; font-size: 10px; font-weight: 700; color: #3a5bf0;
+  background: #eef3ff; border: 1px solid #dde5ff; border-radius: 5px; padding: 0 5px;
+}
+.medttl {
+  flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.medrow { display: flex; gap: 8px; }
+.medrow > .field { flex: 1 1 0; min-width: 0; }
+.medimgs { margin-bottom: 2px; }
+.medchips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.medcard .mini.refresh {
+  flex: 0 0 auto; color: #6b46c1; border-color: #ddd3ff; background: #f3f0ff;
+  padding: 0 6px; font-size: 12px; font-weight: 700; line-height: 18px;
+}
+.medcard .mini.refresh:hover { background: #e9e2ff; border-color: #cbbcf6; color: #553c9a; }
+/* ⟳ 的三种状态：正在预标「里面的箭头」转起来 → 标完变绿 → 失败了变红（不发请求时是紫的）
+ * 只转 glyph 不转按钮框：框跟着转的话，圆角和底色的晃动看着很闹 */
+.medcard .mini.refresh .rf-ico { display: inline-block; line-height: 1; pointer-events: none; }
+.medcard .mini.refresh.spin { cursor: progress; }
+.medcard .mini.refresh.spin .rf-ico { animation: rfspin .9s linear infinite; }
+@keyframes rfspin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+.medcard .mini.refresh.ok { color: #15803d; border-color: #b7e3c3; background: #eaf8ee; }
+.medcard .mini.refresh.ok:hover { background: #dcf3e4; border-color: #9fd7b3; color: #116632; }
+.medcard .mini.refresh.fail { color: #b42318; border-color: #f3c6c0; background: #fdeeec; }
+.medcard .mini.refresh.fail:hover { background: #fbe2de; border-color: #eab3aa; color: #911c13; }
+.medcard .mini.del { color: var(--danger); border-color: #f3d6d6; background: #fdf5f5; padding: 0 6px; }
+.medcard .mini.del:hover { background: #fbeaea; border-color: #eab8b8; color: #b91c1c; }
+/* 附图上的 ✕ = 解除关联（只影响本图），比删药轻一档：用灰蓝而不是红 */
+.medcard .mini.del.unlink { color: #5a6478; border-color: #e2e6ee; background: #f7f9fc; }
+.medcard .mini.del.unlink:hover { background: #eef2f9; border-color: #c8d2e2; color: #33405a; }
+.mini.addmed { flex: 0 0 auto; background: #f2fbf5; border-color: #cfe9d8; color: #227a45; font-weight: 600; }
+.mini.addmed:hover { background: #e6f7ec; border-color: #a9d9ba; color: #1a6638; }
+.md-actions { display: inline-flex; gap: 8px; flex: 0 0 auto; }
+
+.mini.refresh {
+  flex: 0 0 auto; margin-right: 4px; background: #f3f0ff; border-color: #ddd3ff; color: #6b46c1;
+  font-size: 12px; font-weight: 700; line-height: 18px; padding: 0 6px;
+}
+
+/* 单味药「重新预标」弹窗 */
+.rpmodal { width: 560px; }
+.rp-pick {
+  display: flex; align-items: center; gap: 10px; padding: 9px 14px;
+  border-bottom: 1px solid var(--line-soft); background: #fff;
+}
+.rp-fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-3); }
+.rp-tip {
+  flex: 0 0 auto; font-size: 11px; color: #6b46c1; background: #f3f0ff;
+  border: 1px dashed #ddd3ff; border-radius: 999px; padding: 1px 8px;
+}
+.rp-prev { padding: 10px 14px; border-bottom: 1px solid var(--line-soft); background: #fafbfc; }
+.rp-prev .rpimg { display: block; max-width: 100%; max-height: 200px; margin: 0 auto; border-radius: 8px; border: 1px solid var(--line); }
+.rp-prev .rpempty { font-size: 11px; color: var(--text-3); text-align: center; line-height: 1.8; padding: 8px 0; }
+.lkitem input[type="checkbox"] { width: 14px; height: 14px; margin: 0; flex: 0 0 auto; accent-color: var(--accent); cursor: pointer; }
+.lkitem input[type="checkbox"]:disabled { cursor: not-allowed; }
+.lkitem.master .nm { font-weight: 600; }
+.lkitem .who.pin { color: #3a5bf0; font-weight: 600; }

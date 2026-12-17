@@ -32,6 +32,7 @@
   const ANN_FIELDS = ['文件名称', '姓名', '报告时间', '医院', '科室', '报告名称', '报告类型'];
   const GROUP_FIELDS = ['日期', '医院', '科室', '类型'];
   const REPORT_TYPES = ['病历', '报告单', '处方', '费用清单', '其他'];
+  const MED_FIELDS = ['药名', '品牌', '截止有效期', '数量', '规格', '包装规格', '批准文号', '生产企业', '专用标识'];
   const TYPE_LEVEL2 = {
     '病历': ['门诊病历', '住院病案首页', '入院记录', '病程记录', '出院小结', '出院记录',
              '手术记录', '麻醉记录', '诊断证明', '诊断证明书', '转诊单'],
@@ -530,9 +531,269 @@
     };
   }
 
-  /* ---------------- 目录统计（组 / 报告份数） ---------------- */
+  /* ================= 药盒标注（与 server-core.js 同一口径） ================= */
+  function medPathsFor(dirPath) {
+    const folder = baseName(dirPath);
+    const fileName = folder + '.med.json';
+    return { folder: folder, fileName: fileName, jsonPath: joinPath(dirPath, fileName) };
+  }
+  function emptyMedicine(names) {
+    const m = { '文件名称': Array.isArray(names) ? names.slice() : (names ? [String(names)] : []) };
+    MED_FIELDS.forEach(function (k) { m[k] = ''; });
+    return m;
+  }
+  function medNameKey(v) { return String(v == null ? '' : v).replace(/[\s　]+/g, ''); }
+  /* 字段来源：值是哪张图最早给的。只在内存里转，绝不进 json */
+  function setMedSource(m, k, img) {
+    if (!m || !k || !img) return;
+    if (!m['字段来源'] || typeof m['字段来源'] !== 'object') m['字段来源'] = {};
+    m['字段来源'][k] = String(img);
+  }
+  function pruneMedSources(m) {
+    if (!m || !m['字段来源'] || typeof m['字段来源'] !== 'object') return;
+    const names = Array.isArray(m['文件名称']) ? m['文件名称'] : [];
+    const src = m['字段来源'];
+    Object.keys(src).forEach(function (k) {
+      const v = String(src[k] == null ? '' : src[k]).trim();
+      if (MED_FIELDS.indexOf(k) < 0 || !v || names.indexOf(v) < 0 || !String(m[k] == null ? '' : m[k]).trim()) delete src[k];
+    });
+    if (!Object.keys(src).length) delete m['字段来源'];
+  }
+  function hasMedSource(m) {
+    const src = m && typeof m === 'object' ? m['字段来源'] : null;
+    return !!(src && typeof src === 'object' && Object.keys(src).length);
+  }
+  function normalizeMedicine(raw) {
+    const item = emptyMedicine([]);
+    if (!raw || typeof raw !== 'object') return item;
+    item['文件名称'] = splitImageNames(raw['文件名称']);
+    MED_FIELDS.forEach(function (k) {
+      const v = raw[k];
+      item[k] = v == null ? '' : String(v).trim();
+    });
+    if (/^\d+$/.test(item['数量'])) item['数量'] = Number(item['数量']);
+    const src = raw['字段来源'];
+    if (src && typeof src === 'object' && !Array.isArray(src)) {
+      MED_FIELDS.forEach(function (k) {
+        const v = String(src[k] == null ? '' : src[k]).trim();
+        if (v && item['文件名称'].indexOf(v) >= 0 && String(item[k] == null ? '' : item[k]).trim()) setMedSource(item, k, v);
+      });
+      pruneMedSources(item);
+    }
+    return item;
+  }
+  /* 收拾药品清单：图片去重、丢掉已不存在的图；同名且图片有交集的合并；空的一律丢 */
+  function mergeMedicines(list, fileSet) {
+    const out = [];
+    const byKey = {};
+    let dropped = 0, merged = 0;
+    (Array.isArray(list) ? list : []).forEach(function (raw) {
+      const item = normalizeMedicine(raw);
+      let names = item['文件名称'];
+      if (fileSet) {
+        const kept = names.filter(function (n) { return fileSet.has(n); });
+        dropped += names.length - kept.length;
+        names = kept;
+      }
+      const seen = new Set();
+      names = names.filter(function (n) { if (!n || seen.has(n)) { dropped++; return false; } seen.add(n); return true; });
+      item['文件名称'] = names;
+      pruneMedSources(item);
+      if (!names.length) { dropped++; return; }
+      const key = medNameKey(item['药名']);
+      let ex = null;
+      if (key) {
+        const cands = byKey[key] || (byKey[key] = []);
+        ex = cands.filter(function (c) { return c['文件名称'].some(function (n) { return names.indexOf(n) >= 0; }); })[0] || null;
+      }
+      if (ex) {
+        merged++;
+        item['文件名称'].forEach(function (n) { if (ex['文件名称'].indexOf(n) < 0) ex['文件名称'].push(n); });
+        const itemSrc = (item['字段来源'] && typeof item['字段来源'] === 'object') ? item['字段来源'] : {};
+        MED_FIELDS.forEach(function (k) {
+          if (!String(ex[k] || '').trim() && String(item[k] || '').trim()) {
+            ex[k] = item[k];
+            if (itemSrc[k]) setMedSource(ex, k, itemSrc[k]);
+          }
+        });
+        pruneMedSources(ex);
+        return;
+      }
+      if (key) byKey[key].push(item);
+      out.push(item);
+    });
+    return { medicines: out, dropped: dropped, merged: merged };
+  }
+  function medForDisk(m) {
+    if (!m || typeof m !== 'object') return m;
+    const out = {};
+    Object.keys(m).forEach(function (k) { if (k !== '字段来源') out[k] = m[k]; });
+    return out;
+  }
+  async function readMedAnnotation(dirPath) {
+    const P = medPathsFor(dirPath);
+    let exists = false;
+    try { exists = await fileExists(P.jsonPath); } catch (e) { exists = false; }
+    if (!exists) return { folder: P.folder, fileName: P.fileName, jsonPath: P.jsonPath, exists: false, medicines: [] };
+    try {
+      const data = JSON.parse((await readTextFile(P.jsonPath)).replace(/^\uFEFF/, ''));
+      const rawList = Array.isArray(data && data.medicines) ? data.medicines
+        : Array.isArray(data && data['药品']) ? data['药品'] : [];
+      const fileSet = await existingFileSet(dirPath);
+      const r = mergeMedicines(rawList, fileSet);
+      const hadSrc = rawList.some(hasMedSource);
+      const repaired = !!(r.dropped || r.merged || hadSrc);
+      if (repaired) await writeMedAnnotation(dirPath, r.medicines);
+      return { folder: P.folder, fileName: P.fileName, jsonPath: P.jsonPath, exists: true, medicines: r.medicines, repaired: repaired };
+    } catch (e) {
+      return { folder: P.folder, fileName: P.fileName, jsonPath: P.jsonPath, exists: true, medicines: [], error: 'JSON 解析失败：' + e.message };
+    }
+  }
+  async function writeMedAnnotation(dirPath, medicines) {
+    const P = medPathsFor(dirPath);
+    const r = mergeMedicines(medicines, await existingFileSet(dirPath));
+    const payload = { folder: P.folder, medicines: r.medicines.map(medForDisk) };
+    await writeTextFile(P.jsonPath, JSON.stringify(payload, null, 2));
+    return { payload: payload, medicines: r.medicines, dropped: r.dropped, merged: r.merged };
+  }
+
+  /* ---- 药盒：按药名给图片改名（文件名 = 药名1+药名2 + 原扩展名） ---- */
+  const WIN_BAD_CHARS = /[\\/:*?"<>|\u0000-\u001f]/g;
+  function sanitizeMedName(s) {
+    let v = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    v = v.replace(WIN_BAD_CHARS, '_');
+    v = v.replace(/^[.\s]+|[.\s]+$/g, '');
+    v = v.replace(/\+/g, '＋');
+    return v.slice(0, 80);
+  }
+  function joinMedNames(names, maxLen) {
+    const uniq = [];
+    (Array.isArray(names) ? names : []).forEach(function (n) {
+      const s = sanitizeMedName(n);
+      if (s && uniq.indexOf(s) < 0) uniq.push(s);
+    });
+    const limit = maxLen || 150;
+    let out = '';
+    for (let i = 0; i < uniq.length; i++) {
+      const s = uniq[i];
+      if (!out) { out = s; continue; }
+      if (out.length + 1 + s.length > limit) break;
+      out += '+' + s;
+    }
+    return out;
+  }
+  function replaceInList(arr, from, to) {
+    if (!Array.isArray(arr)) return false;
+    let hit = false;
+    for (let i = 0; i < arr.length; i++) if (arr[i] === from) { arr[i] = to; hit = true; }
+    return hit;
+  }
+  /* 改名后把两份 json 里的文件名引用同步过去（否则下次读会被当成“文件已删除”清掉） */
+  async function fixRefsAfterRename(dirPath, from, to) {
+    let medFixed = 0, reportFixed = 0;
+
+    const mp = medPathsFor(dirPath).jsonPath;
+    if (await fileExists(mp)) {
+      let data = null;
+      try { data = JSON.parse((await readTextFile(mp)).replace(/^\uFEFF/, '')); } catch (e) { data = null; }
+      if (data) {
+        const legacy = Array.isArray(data.medicines) ? null : (Array.isArray(data['药品']) ? data['药品'] : null);
+        const list = Array.isArray(data.medicines) ? data.medicines : legacy;
+        if (Array.isArray(list)) {
+          let changed = false;
+          list.forEach(function (m) {
+            if (!m || typeof m !== 'object') return;
+            let hit = replaceInList(m['文件名称'], from, to);
+            if (Object.prototype.hasOwnProperty.call(m, '字段来源')) { delete m['字段来源']; hit = true; }
+            if (hit) { changed = true; medFixed++; }
+          });
+          if (legacy) { data.medicines = list; delete data['药品']; changed = true; }
+          if (changed) await writeTextFile(mp, JSON.stringify(data, null, 2));
+        }
+      }
+    }
+
+    const ap = annPathsFor(dirPath).jsonPath;
+    if (await fileExists(ap)) {
+      let data = null;
+      try { data = JSON.parse((await readTextFile(ap)).replace(/^\uFEFF/, '')); } catch (e) { data = null; }
+      if (data) {
+        let changed = false;
+        if (Array.isArray(data.reports)) {
+          data.reports.forEach(function (r) {
+            if (!r || typeof r !== 'object') return;
+            let hit = replaceInList(r['文件名称'], from, to);
+            if (replaceInList(r['包含图片'], from, to)) hit = true;
+            if (hit) { changed = true; reportFixed++; }
+          });
+        }
+        const recs = data.records;
+        if (recs && typeof recs === 'object' && !Array.isArray(recs) && recs[from]) {
+          const order = Object.keys(recs);
+          const next = {};
+          order.forEach(function (k) {
+            if (k === from) { next[to] = recs[k]; return; }
+            next[k] = recs[k];
+          });
+          data.records = next;
+          changed = true;
+          reportFixed++;
+        }
+        if (changed) await writeTextFile(ap, JSON.stringify(data, null, 2));
+      }
+    }
+    return { medFixed: medFixed, reportFixed: reportFixed };
+  }
+  async function renameImageByNames(dirPath, fromName, names) {
+    const from = String(fromName == null ? '' : fromName).trim();
+    if (!from || /[\\/]/.test(from) || from === '.' || from === '..') return { ok: false, error: '文件名不合法：' + from };
+    const dh = await dirHandleAt(dirPath);
+    let srcFile = null;
+    try { srcFile = await (await dh.getFileHandle(from)).getFile(); } catch (e) { srcFile = null; }
+    if (!srcFile) return { ok: false, error: '原图不存在：' + from };
+
+    const ext = extOfW(from);
+    const base = joinMedNames(names, 150);
+    if (!base) return { ok: true, changed: false, from: from, to: from, reason: '还没有药名，不改名' };
+    if (base + ext === from) return { ok: true, changed: false, from: from, to: from, reason: '名字已经是这个样子' };
+
+    // 撞名检查不把这张图自己算进去（同 server-core.js）
+    const existing = await existingFileSet(dirPath);
+    const clash = function (name) { return !!existing && existing.has(name) && name !== from; };
+    let target = base + ext;
+    let seq = 1;
+    while (clash(target)) {
+      seq++;
+      if (seq > 99) return { ok: false, error: '同名文件太多，改不了名' };
+      target = base + ' (' + seq + ')' + ext;
+    }
+    if (target === from) return { ok: true, changed: false, from: from, to: from, reason: '已经是同名文件里的这一份（' + from + '）' };
+
+    try {
+      const dest = await dh.getFileHandle(target, { create: true });
+      const w = await dest.createWritable();
+      await w.write(srcFile);
+      await w.close();
+      await dh.removeEntry(from);
+      WK.handles.delete(joinPath(dirPath, from));
+    } catch (e) {
+      return { ok: false, error: '改名失败：' + (e && e.message ? e.message : e) };
+    }
+    /* 改名后让这张图的 blob URL 与新路径对应上，避免预览还是旧的 */
+    const oldBlob = WK.blobUrls.get(joinPath(dirPath, from));
+    if (oldBlob) {
+      WK.blobUrls.delete(joinPath(dirPath, from));
+      WK.blobUrls.set(joinPath(dirPath, target), oldBlob);
+    }
+
+    let fixed = { medFixed: 0, reportFixed: 0 };
+    try { fixed = await fixRefsAfterRename(dirPath, from, target); } catch (e) { fixed = { medFixed: 0, reportFixed: 0 }; }
+    return { ok: true, changed: true, from: from, to: target, file: target, medFixed: fixed.medFixed, reportFixed: fixed.reportFixed };
+  }
+
+  /* ---------------- 目录统计（组 / 报告份数 / 药品种类） ---------------- */
   async function computeStats(dir) {
-    const acc = { groups: 0, files: 0, reports: 0 };
+    const acc = { groups: 0, files: 0, reports: 0, medicines: 0, medGroups: 0, medFiles: 0, medRaw: 0, medDup: 0, repGroups: 0, repFiles: 0, repReports: 0, medKeys: null };
     async function walk(p) {
       const list = await listDir(p);
       if (list.dirs.length) {
@@ -541,8 +802,9 @@
       }
       acc.groups += 1;
       const counts = list.files.filter(function (f) { return extOfW(f.name) !== '.json'; }).length;
-      let pages = {};
-      try { pages = (await readAnnotation(p)).pages || {}; } catch (e) { pages = {}; }
+      let ann = null;
+      try { ann = await readAnnotation(p); } catch (e) { ann = null; }
+      const pages = (ann && ann.pages) || {};
       let nonMaster = 0;
       Object.keys(pages).forEach(function (n) {
         const pg = pages[n];
@@ -550,8 +812,36 @@
       });
       acc.files += counts;
       acc.reports += Math.max(0, counts - nonMaster);
+      // 报告栏只算标注过的组（多页关联算一份）
+      const marked = Object.keys((ann && ann.records) || {}).length;
+      if (marked) {
+        acc.repGroups += 1;
+        acc.repFiles += marked;
+        acc.repReports += Math.max(0, marked - nonMaster);
+      }
+      // 药盒栏：只算标过药的组；种药按「药名+品牌」跨组去重
+      try {
+        const med = await readMedAnnotation(p);
+        const list2 = med.medicines || [];
+        if (list2.length) {
+          acc.medGroups += 1;
+          acc.medRaw += list2.length;
+          list2.forEach(function (m) {
+            if (!acc.medKeys) acc.medKeys = new Set();
+            acc.medKeys.add(medNameKey(m && m['药名']) + '\u0000' + medNameKey(m && m['品牌']));
+          });
+          const imgs = new Set();
+          list2.forEach(function (m) {
+            (Array.isArray(m['文件名称']) ? m['文件名称'] : []).forEach(function (x) { if (x) imgs.add(x); });
+          });
+          acc.medFiles += imgs.size;
+        }
+      } catch (e) { /* 读不出来就不算 */ }
     }
     if (dir) await walk(dir);
+    acc.medicines = acc.medKeys ? acc.medKeys.size : 0;
+    acc.medDup = Math.max(0, acc.medRaw - acc.medicines);
+    delete acc.medKeys;
     return acc;
   }
 
@@ -684,6 +974,49 @@
       });
     }
 
+    if (p === '/api/med/annotation' && method === 'GET') {
+      needRoot();
+      const dir = normPath(urlObj.searchParams.get('dir') || '');
+      if (!dir) return jsonRes(400, { error: '目录不存在' });
+      try { await dirHandleAt(dir); } catch (e) { return jsonRes(400, { error: '目录不存在' }); }
+      return jsonRes(200, await readMedAnnotation(dir));
+    }
+
+    if (p === '/api/med/annotation' && method === 'POST') {
+      needRoot();
+      const body = readBody(init);
+      const dir = normPath(body.dir || '');
+      if (!dir) return jsonRes(400, { error: '目录不存在：' + dir });
+      try { await dirHandleAt(dir); } catch (e) { return jsonRes(400, { error: '目录不存在：' + dir }); }
+      const list = Array.isArray(body.medicines) ? body.medicines : [];
+      const saved = await writeMedAnnotation(dir, list);
+      return jsonRes(200, {
+        ok: true, jsonPath: medPathsFor(dir).jsonPath, count: saved.medicines.length,
+        medicines: saved.medicines, dropped: saved.dropped || 0, merged: saved.merged || 0,
+      });
+    }
+
+    if (p === '/api/med/rename' && method === 'POST') {
+      needRoot();
+      const body = readBody(init);
+      const dir = normPath(body.dir || '');
+      if (!dir) return jsonRes(400, { error: '目录不存在：' + dir });
+      const r = await renameImageByNames(dir, body.from, body.names);
+      return jsonRes(r.ok === false ? 400 : 200, r);
+    }
+
+    if (p === '/api/med/names') {
+      needRoot();
+      const dir = normPath(urlObj.searchParams.get('dir') || '');
+      if (!dir) return jsonRes(400, { error: '目录不存在' });
+      const info = await readMedAnnotation(dir);
+      const names = [];
+      (info.medicines || []).forEach(function (m) {
+        splitImageNames(m['文件名称']).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
+      });
+      return jsonRes(200, { dir: dir, exists: !!info.exists, count: (info.medicines || []).length, names: names });
+    }
+
     if (p === '/api/link' && method === 'POST') {
       needRoot();
       const body = readBody(init);
@@ -701,14 +1034,19 @@
       for (let i = 0; i < list.length; i++) {
         const d = normPath(list[i] || '');
         try {
-          if (!d) { status.push({ path: d, exists: false, done: false, count: 0 }); continue; }
+          if (!d) { status.push({ path: d, exists: false, done: false, count: 0, medDone: false, medCount: 0 }); continue; }
           await dirHandleAt(d);
           const info = await readAnnotation(d);
           const g = info.group || {};
           const done = !!info.exists && GROUP_FIELDS.every(function (k) { return String(g[k] == null ? '' : g[k]).trim() !== ''; });
-          status.push({ path: d, exists: !!info.exists, done: done, count: Object.keys(info.records || {}).length });
+          let medCount = 0;
+          try { medCount = ((await readMedAnnotation(d)).medicines || []).length; } catch (e) { medCount = 0; }
+          status.push({
+            path: d, exists: !!info.exists, done: done, count: Object.keys(info.records || {}).length,
+            medCount: medCount, medDone: medCount > 0,
+          });
         } catch (e) {
-          status.push({ path: d, exists: false, done: false, count: 0, error: e.message });
+          status.push({ path: d, exists: false, done: false, count: 0, medDone: false, medCount: 0, error: e.message });
         }
       }
       return jsonRes(200, { status: status });
@@ -767,6 +1105,8 @@
   WK.fileUrlFor = fileUrlFor;
   WK.readAnnotation = readAnnotation;
   WK.writeAnnotation = writeAnnotation;
+  WK.readMedAnnotation = readMedAnnotation;
+  WK.writeMedAnnotation = writeMedAnnotation;
   WK.listDir = listDir;
-  WK.constants = { REPORT_TYPES: REPORT_TYPES, TYPE_LEVEL2: TYPE_LEVEL2, GROUP_FIELDS: GROUP_FIELDS, ANN_FIELDS: ANN_FIELDS };
+  WK.constants = { REPORT_TYPES: REPORT_TYPES, TYPE_LEVEL2: TYPE_LEVEL2, GROUP_FIELDS: GROUP_FIELDS, ANN_FIELDS: ANN_FIELDS, MED_FIELDS: MED_FIELDS };
 })();
